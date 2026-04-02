@@ -3,11 +3,13 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Search, Menu, X, ChefHat, Plus } from 'lucide-react'
+import { motion } from 'framer-motion'
+import { Search, Menu, ChefHat, Plus, User, LogOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetTrigger, SheetClose } from '@/components/ui/sheet'
+import { UserMenu } from '@/components/user-menu'
+import { useAuth } from '@/lib/auth-context'
 
 interface NavigationProps {
   showSearch?: boolean
@@ -17,6 +19,7 @@ export function Navigation({ showSearch = true }: NavigationProps) {
   const router = useRouter()
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearchFocused, setIsSearchFocused] = useState(false)
+  const { user, signOut } = useAuth()
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
@@ -70,15 +73,18 @@ export function Navigation({ showSearch = true }: NavigationProps) {
 
           {/* Desktop Navigation */}
           <div className="hidden md:flex items-center gap-3">
-            <Link href="/add">
-              <Button
-                variant="default"
-                className="bg-[#8b9a7d] hover:bg-[#7a896c] text-white rounded-xl gap-2 font-medium"
-              >
-                <Plus className="h-4 w-4" />
-                Add Recipe
-              </Button>
-            </Link>
+            {user && (
+              <Link href="/add">
+                <Button
+                  variant="default"
+                  className="bg-[#8b9a7d] hover:bg-[#7a896c] text-white rounded-xl gap-2 font-medium"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Recipe
+                </Button>
+              </Link>
+            )}
+            <UserMenu />
           </div>
 
           {/* Mobile Menu */}
@@ -119,15 +125,47 @@ export function Navigation({ showSearch = true }: NavigationProps) {
                       <span className="font-medium">Home</span>
                     </Link>
                   </SheetClose>
-                  <SheetClose>
-                    <Link
-                      href="/add"
-                      className="flex items-center gap-3 px-4 py-3 rounded-xl text-[#2d2a26] hover:bg-[#f0ebe3] transition-colors"
-                    >
-                      <Plus className="h-5 w-5 text-[#8b9a7d]" />
-                      <span className="font-medium">Add Recipe</span>
-                    </Link>
-                  </SheetClose>
+                  {user ? (
+                    <>
+                      <SheetClose>
+                        <Link
+                          href="/add"
+                          className="flex items-center gap-3 px-4 py-3 rounded-xl text-[#2d2a26] hover:bg-[#f0ebe3] transition-colors"
+                        >
+                          <Plus className="h-5 w-5 text-[#8b9a7d]" />
+                          <span className="font-medium">Add Recipe</span>
+                        </Link>
+                      </SheetClose>
+                      <SheetClose>
+                        <Link
+                          href="/my-recipes"
+                          className="flex items-center gap-3 px-4 py-3 rounded-xl text-[#2d2a26] hover:bg-[#f0ebe3] transition-colors"
+                        >
+                          <User className="h-5 w-5 text-[#8b9a7d]" />
+                          <span className="font-medium">My Recipes</span>
+                        </Link>
+                      </SheetClose>
+                      <button
+                        onClick={() => {
+                          signOut()
+                        }}
+                        className="flex items-center gap-3 px-4 py-3 rounded-xl text-red-600 hover:bg-red-50 transition-colors w-full text-left"
+                      >
+                        <LogOut className="h-5 w-5" />
+                        <span className="font-medium">Sign Out</span>
+                      </button>
+                    </>
+                  ) : (
+                    <SheetClose>
+                      <Link
+                        href="/login"
+                        className="flex items-center gap-3 px-4 py-3 rounded-xl text-[#2d2a26] hover:bg-[#f0ebe3] transition-colors"
+                      >
+                        <User className="h-5 w-5 text-[#8b9a7d]" />
+                        <span className="font-medium">Sign In</span>
+                      </Link>
+                    </SheetClose>
+                  )}
                 </nav>
               </div>
             </SheetContent>

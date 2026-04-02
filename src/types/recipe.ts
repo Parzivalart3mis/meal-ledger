@@ -26,6 +26,7 @@ export interface Database {
           ingredients: Ingredient[]
           instructions: string[]
           nutrition: Nutrition
+          user_id: string | null
           created_at: string
           updated_at: string
         }
@@ -45,6 +46,7 @@ export interface Database {
           ingredients: Ingredient[]
           instructions: string[]
           nutrition: Nutrition
+          user_id?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -64,6 +66,7 @@ export interface Database {
           ingredients?: Ingredient[]
           instructions?: string[]
           nutrition?: Nutrition
+          user_id?: string | null
           created_at?: string
           updated_at?: string
         }

@@ -11,6 +11,30 @@ function getMockRecipes(): Recipe[] {
   return [...mockRecipes].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
 }
 
+export async function getUserRecipes(userId: string): Promise<Recipe[]> {
+  if (!isSupabaseEnabled) {
+    return getMockRecipes().filter(r => r.user_id === userId)
+  }
+
+  try {
+    const { data, error } = await supabase!
+      .from('recipes')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+
+    if (error) {
+      console.error('Supabase error in getUserRecipes:', error)
+      return getMockRecipes().filter(r => r.user_id === userId)
+    }
+
+    return data || []
+  } catch (err) {
+    console.error('Error fetching user recipes from Supabase:', err)
+    return getMockRecipes().filter(r => r.user_id === userId)
+  }
+}
+
 export async function getAllRecipes(): Promise<Recipe[]> {
   if (!isSupabaseEnabled) {
     return getMockRecipes()
@@ -140,9 +164,10 @@ export async function getRecipesByCategory(category: string): Promise<Recipe[]> 
   }
 }
 
-export async function createRecipe(recipe: RecipeInsert): Promise<Recipe | null> {
+export async function createRecipe(recipe: RecipeInsert, userId?: string): Promise<Recipe | null> {
   const newRecipeData = {
     ...recipe,
+    user_id: userId,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }
