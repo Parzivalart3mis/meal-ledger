@@ -33,14 +33,14 @@ export function UserMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger>
-        <Button variant="ghost" className="relative h-10 w-10 rounded-full">
+        <div className="relative h-10 w-10 rounded-full inline-flex items-center justify-center cursor-pointer hover:bg-accent transition-colors">
           <Avatar className="h-10 w-10 border-2 border-[#8b9a7d]">
             <AvatarImage src={userImage} alt={userName} />
             <AvatarFallback className="bg-[#8b9a7d] text-white">
               {userName.charAt(0).toUpperCase()}
             </AvatarFallback>
           </Avatar>
-        </Button>
+        </div>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-56" align="end">
         <div className="flex items-center gap-2 p-2">
