@@ -108,7 +108,7 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
   const [ingredients, setIngredients] = useState<Ingredient[]>(
     initialData?.ingredients?.length 
       ? initialData.ingredients 
-      : [{ name: '', quantity: 0, unit: 'g' }]
+      : [{ name: '', quantity: 0, unit: '' }]
   )
   const [instructions, setInstructions] = useState<string[]>(
     initialData?.instructions?.length 
@@ -119,6 +119,7 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
   const [showBulkInput, setShowBulkInput] = useState(false)
   const [bulkIngredientsText, setBulkIngredientsText] = useState('')
   const [showBulkIngredientsInput, setShowBulkIngredientsInput] = useState(false)
+  const [bulkIngredientsLoading, setBulkIngredientsLoading] = useState(false)
   const [imageUrl, setImageUrl] = useState(initialData?.image_url || '')
   const [videoUrl, setVideoUrl] = useState(initialData?.video_url || '')
   const [imageFile, setImageFile] = useState<File | null>(null)
@@ -165,7 +166,7 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
   }
 
   const addIngredient = () => {
-    setIngredients(prev => [...prev, { name: '', quantity: 0, unit: 'g' }])
+    setIngredients(prev => [...prev, { name: '', quantity: 0, unit: '' }])
   }
 
   const removeIngredient = (index: number) => {
@@ -180,49 +181,62 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
     )
   }
 
-  const parseBulkIngredients = () => {
+  const parseBulkIngredients = async () => {
     if (!bulkIngredientsText.trim()) return
     
-    // Common units to recognize
-    const units = ['g', 'kg', 'mg', 'ml', 'l', 'cup', 'cups', 'tbsp', 'tsp', 'oz', 'lb', 'lbs', 'pint', 'quart', 'gal', 'piece', 'pieces', 'clove', 'cloves', 'slice', 'slices', 'pinch', 'dash', 'bunch', 'bunches', 'can', 'cans', 'packet', 'packets', 'bottle', 'bottles']
+    setBulkIngredientsLoading(true)
     
-    const parsedIngredients: Ingredient[] = []
-    
-    const lines = bulkIngredientsText
-      .split('\n')
-      .map(line => line.trim())
-      .filter(line => line.length > 0)
-    
-    for (const line of lines) {
-      // Try to match pattern: quantity unit name
-      // Examples: "2 L milk", "2 tbsp cream", "1 pinch salt"
-      const regex = new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*(${units.join('|')})\\s+(.+)$`, 'i')
-      const match = line.match(regex)
+    try {
+      // Try AI parsing via API
+      const response = await fetch('/api/parse-ingredients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bulkText: bulkIngredientsText }),
+      })
       
-      if (match) {
-        const quantity = parseFloat(match[1])
-        const unit = match[2].toLowerCase()
-        const name = match[3].trim()
-        parsedIngredients.push({ name, quantity, unit })
-      } else {
-        // Try just number + name (no unit)
-        const simpleMatch = line.match(/^(\d+(?:\.\d+)?)\s+(.+)$/)
-        if (simpleMatch) {
-          const quantity = parseFloat(simpleMatch[1])
-          const name = simpleMatch[2].trim()
-          parsedIngredients.push({ name, quantity, unit: 'g' })
-        } else {
-          // Just name, default to 1 piece
-          parsedIngredients.push({ name: line, quantity: 1, unit: 'g' })
+      if (response.ok) {
+        const data = await response.json()
+        if (data.ingredients && data.ingredients.length > 0) {
+          setIngredients(data.ingredients)
+          setBulkIngredientsText('')
+          setShowBulkIngredientsInput(false)
+          toast.success(`Added ${data.ingredients.length} ingredients`)
+          setBulkIngredientsLoading(false)
+          return
         }
       }
-    }
-    
-    if (parsedIngredients.length > 0) {
-      setIngredients(parsedIngredients)
-      setBulkIngredientsText('')
-      setShowBulkIngredientsInput(false)
-      toast.success(`Added ${parsedIngredients.length} ingredients`)
+      
+      // Fallback: simple line-by-line parsing
+      const lines = bulkIngredientsText
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line.length > 0)
+      
+      const fallbackIngredients: Ingredient[] = lines.map(line => {
+        const match = line.match(/^(\d+(?:\.\d+)?)\s*(g|kg|ml|l|cup|cups|tbsp|tsp|oz|lb|piece|pieces|clove|cloves|pinch|dash|bunch|can|cans)?\s+(.+)$/i)
+        if (match) {
+          return {
+            quantity: parseFloat(match[1]),
+            unit: (match[2] || '').toLowerCase(),
+            name: match[3].trim()
+          }
+        }
+        return { name: line, quantity: 0, unit: '' }
+      })
+      
+      if (fallbackIngredients.length > 0) {
+        setIngredients(fallbackIngredients)
+        setBulkIngredientsText('')
+        setShowBulkIngredientsInput(false)
+        toast.success(`Added ${fallbackIngredients.length} ingredients (AI unavailable, used basic parsing)`)
+      } else {
+        toast.error('Failed to parse ingredients. Please try again.')
+      }
+    } catch (error) {
+      console.error('Error parsing bulk ingredients:', error)
+      toast.error('Failed to parse ingredients. Please try again.')
+    } finally {
+      setBulkIngredientsLoading(false)
     }
   }
 
@@ -510,9 +524,16 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
                     variant="secondary" 
                     size="sm"
                     onClick={parseBulkIngredients}
-                    disabled={!bulkIngredientsText.trim()}
+                    disabled={!bulkIngredientsText.trim() || bulkIngredientsLoading}
                   >
-                    Parse Ingredients
+                    {bulkIngredientsLoading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Parsing...
+                      </>
+                    ) : (
+                      'Parse with AI'
+                    )}
                   </Button>
                   <Button 
                     type="button" 
@@ -535,34 +556,43 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
                   key={index}
                   initial={{ opacity: 0, x: -20 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="flex gap-2 items-start"
+                  className="flex gap-2 items-center"
                 >
                   <Input
-                    value={ingredient.name}
-                    onChange={(e) => updateIngredient(index, 'name', e.target.value)}
-                    placeholder="Ingredient name"
+                    value={ingredient.quantity && ingredient.unit && ingredient.unit !== 'g' 
+                      ? `${ingredient.quantity} ${ingredient.unit} ${ingredient.name}`
+                      : ingredient.quantity && ingredient.quantity > 0 && ingredient.unit === 'g' && ingredient.name
+                        ? `${ingredient.quantity} ${ingredient.name}`
+                        : ingredient.name}
+                    onChange={(e) => {
+                      const text = e.target.value
+                      // Parse format: "quantity unit name"
+                      const units = ['g', 'kg', 'mg', 'ml', 'l', 'cup', 'cups', 'tbsp', 'tsp', 'oz', 'lb', 'lbs', 'pint', 'quart', 'gal', 'piece', 'pieces', 'clove', 'cloves', 'slice', 'slices', 'pinch', 'dash', 'bunch', 'bunches', 'can', 'cans', 'packet', 'packets', 'bottle', 'bottles']
+                      const regex = new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*(${units.join('|')})\\s+(.+)$`, 'i')
+                      const match = text.match(regex)
+                      
+                      if (match) {
+                        updateIngredient(index, 'quantity', parseFloat(match[1]))
+                        updateIngredient(index, 'unit', match[2].toLowerCase())
+                        updateIngredient(index, 'name', match[3].trim())
+                      } else {
+                        // Check if it starts with a number but no unit
+                        const numberMatch = text.match(/^(\d+(?:\.\d+)?)\s+(.+)$/)
+                        if (numberMatch) {
+                          updateIngredient(index, 'quantity', parseFloat(numberMatch[1]))
+                          updateIngredient(index, 'unit', '')
+                          updateIngredient(index, 'name', numberMatch[2].trim())
+                        } else {
+                          // Just name, no quantity
+                          updateIngredient(index, 'quantity', 0)
+                          updateIngredient(index, 'unit', '')
+                          updateIngredient(index, 'name', text)
+                        }
+                      }
+                    }}
+                    placeholder="e.g., 2 L milk or 3 large onions, sliced"
                     className="flex-1 rounded-xl"
                   />
-                  <Input
-                    type="number"
-                    value={ingredient.quantity || ''}
-                    onChange={(e) => updateIngredient(index, 'quantity', parseFloat(e.target.value) || 0)}
-                    placeholder="Qty"
-                    className="w-24 rounded-xl"
-                  />
-                  <Select
-                    value={ingredient.unit}
-                    onValueChange={(value) => updateIngredient(index, 'unit', value as string)}
-                  >
-                    <SelectTrigger className="w-28 rounded-xl">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {UNITS.map((unit) => (
-                        <SelectItem key={unit} value={unit}>{unit}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
                   <Button
                     type="button"
                     variant="ghost"

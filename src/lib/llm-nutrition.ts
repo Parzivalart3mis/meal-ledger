@@ -1,10 +1,9 @@
 import { Nutrition, Ingredient } from '@/types/recipe'
 
 // LLM Provider Configuration
-// Priority: Groq > Gemini > NIM
+// Priority: Groq > Gemini
 // 1. Groq: Fast cloud LLM (primary choice)
 // 2. Gemini: Google cloud LLM (secondary choice)
-// 3. NIM: Local NVIDIA NIM (fallback for local development)
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY
 const GROQ_MODEL = 'openai/gpt-oss-120b'
@@ -13,10 +12,6 @@ const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions'
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY
 const GEMINI_MODEL = 'gemini-2.5-flash'
 const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
-
-const NIM_BASE_URL = process.env.NIM_BASE_URL || 'http://localhost:8000'
-const NIM_MODEL = 'qwen/qwen3.5-397b-a17b'
-const NIM_API_URL = `${NIM_BASE_URL}/v1/chat/completions`
 
 interface LLMNutritionResponse {
   ingredients: Array<{
@@ -81,71 +76,13 @@ export async function calculateNutritionWithLLM(
   try {
     if (provider === 'groq') {
       return await calculateWithGroq(validIngredients, servings)
-    } else if (provider === 'gemini') {
-      return await calculateWithGemini(validIngredients, servings)
     } else {
-      return await calculateWithNIM(validIngredients, servings)
+      return await calculateWithGemini(validIngredients, servings)
     }
   } catch (error) {
     console.error(`Error calling ${provider} API:`, error)
     return null
   }
-}
-
-async function calculateWithNIM(
-  ingredients: Ingredient[],
-  servings: number
-): Promise<{ nutrition: Nutrition; details: LLMNutritionResponse } | null> {
-  const prompt = buildNutritionPrompt(ingredients, servings)
-  
-  const response = await fetch(NIM_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-    },
-    body: JSON.stringify({
-      model: NIM_MODEL,
-      messages: [
-        {
-          role: 'system',
-          content: `You are a precise nutrition calculation API. Your task is to:
-1. Parse ingredient names and normalize them (handle synonyms, translations, regional names)
-2. Look up accurate nutrition values per 100g for each ingredient
-3. Calculate total nutrition based on quantities and units provided
-4. Return ONLY valid JSON matching the specified schema
-
-Important: 
-- Accept ingredient names in any language (Hindi, Spanish, etc.) and normalize to English
-- Common examples: "chawal" = "rice", "atta" = "whole wheat flour", "dal" = "lentils"
-- Use standard USDA nutrition database values
-- Be precise with calculations
-- Always return valid JSON, no markdown formatting`
-        },
-        {
-          role: 'user',
-          content: prompt
-        }
-      ],
-      temperature: 0.1,
-      max_tokens: 2000,
-    }),
-  })
-
-  if (!response.ok) {
-    console.error('NIM API error:', response.status, await response.text())
-    return null
-  }
-
-  const data = await response.json()
-  const content = data.choices?.[0]?.message?.content
-  
-  if (!content) {
-    console.error('Empty response from NIM')
-    return null
-  }
-
-  return parseLLMResponse(content)
 }
 
 async function calculateWithGroq(
@@ -191,7 +128,6 @@ Important:
       ],
       temperature: 0.1,
       max_tokens: 4000,
-      response_format: { type: 'json_object' },
     }),
   })
 
@@ -207,8 +143,45 @@ Important:
   const content = data.choices?.[0]?.message?.content
 
   if (!content) {
-    console.error('[LLM] Empty content from Groq')
-    return null
+    console.error('[LLM] Empty content from Groq, retrying once...')
+    // Retry once
+    const retryResponse = await fetch(GROQ_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${GROQ_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        messages: [
+          {
+            role: 'system',
+            content: `You are a precise nutrition calculation API. Return valid JSON only.`
+          },
+          {
+            role: 'user',
+            content: prompt
+          }
+        ],
+        temperature: 0.1,
+        max_tokens: 4000,
+      }),
+    })
+    
+    if (!retryResponse.ok) {
+      console.error('[LLM] Groq retry failed:', retryResponse.status)
+      return null
+    }
+    
+    const retryData = await retryResponse.json()
+    const retryContent = retryData.choices?.[0]?.message?.content
+    
+    if (!retryContent) {
+      console.error('[LLM] Empty content from Groq after retry')
+      return null
+    }
+    
+    return parseLLMResponse(retryContent)
   }
   
   console.log('[LLM] Groq content:', content.substring(0, 300))
@@ -444,10 +417,8 @@ export async function normalizeIngredientName(name: string): Promise<{
   try {
     if (provider === 'groq') {
       return await normalizeWithGroq(name)
-    } else if (provider === 'gemini') {
-      return await normalizeWithGemini(name)
     } else {
-      return await normalizeWithNIM(name)
+      return await normalizeWithGemini(name)
     }
   } catch (error) {
     console.error(`Error normalizing ingredient with ${provider}:`, error)
@@ -479,39 +450,6 @@ async function normalizeWithGroq(name: string): Promise<{ normalized: string; co
       temperature: 0.1,
       max_tokens: 200,
       response_format: { type: 'json_object' },
-    }),
-  })
-
-  if (!response.ok) return null
-
-  const data = await response.json()
-  const content = data.choices?.[0]?.message?.content
-  if (!content) return null
-
-  return parseNormalizationResponse(content)
-}
-
-async function normalizeWithNIM(name: string): Promise<{ normalized: string; confidence: number; category?: string } | null> {
-  const response = await fetch(NIM_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-    },
-    body: JSON.stringify({
-      model: NIM_MODEL,
-      messages: [
-        {
-          role: 'system',
-          content: 'You normalize ingredient names. Given any input (including non-English names, slang, abbreviations), return the standard English ingredient name. Be concise.'
-        },
-        {
-          role: 'user',
-          content: `Normalize this ingredient: "${name}"`
-        }
-      ],
-      temperature: 0.1,
-      max_tokens: 200,
     }),
   })
 
@@ -591,6 +529,189 @@ function parseNormalizationResponse(content: string): { normalized: string; conf
     }
   } catch (error) {
     console.error('Error parsing normalization response:', error)
+    return null
+  }
+}
+
+// Parse bulk ingredients from free-form text using AI
+export async function parseBulkIngredientsWithAI(bulkText: string): Promise<Ingredient[] | null> {
+  if (!bulkText.trim()) return null
+
+  const provider = getLLMProvider()
+  
+  try {
+    if (provider === 'groq') {
+      return await parseBulkWithGroq(bulkText)
+    } else {
+      return await parseBulkWithGemini(bulkText)
+    }
+  } catch (error) {
+    console.error(`[LLM] Error parsing bulk ingredients with ${provider}:`, error)
+    return null
+  }
+}
+
+async function parseBulkWithGroq(bulkText: string): Promise<Ingredient[] | null> {
+  if (!GROQ_API_KEY) {
+    console.error('[LLM] GROQ_API_KEY not set')
+    return null
+  }
+
+  console.log('[LLM] Calling Groq for bulk ingredient parsing...')
+
+  const response = await fetch(GROQ_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${GROQ_API_KEY}`,
+    },
+    body: JSON.stringify({
+      model: GROQ_MODEL,
+      messages: [
+        {
+          role: 'system',
+          content: `You are an ingredient parsing API. Parse free-form ingredient text into structured data.
+
+Extract for each ingredient:
+- name: the ingredient name (normalize to standard English)
+- quantity: numeric amount (can be decimal, set to 0 if not specified)
+- unit: unit of measurement (empty string if not specified, or common units like g, kg, ml, l, cup, tbsp, tsp, oz, lb, piece, clove, pinch, bunch, can, etc.)
+
+Handle various formats like:
+- "2 L milk" → name: "milk", quantity: 2, unit: "L"
+- "3 large onions, sliced" → name: "large onions, sliced", quantity: 3, unit: ""
+- "1/2 cup sugar" → name: "sugar", quantity: 0.5, unit: "cup"
+- "pinch of salt" → name: "salt", quantity: 1, unit: "pinch"
+- "500g flour" → name: "flour", quantity: 500, unit: "g"
+- "2-3 cloves garlic" → name: "garlic", quantity: 2.5, unit: "clove"
+
+Return ONLY valid JSON array.`
+        },
+        {
+          role: 'user',
+          content: `Parse these ingredients into structured format:\n${bulkText}`
+        }
+      ],
+      temperature: 0.1,
+      max_tokens: 2000,
+    }),
+  })
+
+  if (!response.ok) {
+    const errorText = await response.text()
+    console.error('[LLM] Groq API error:', response.status, errorText)
+    return null
+  }
+
+  const data = await response.json()
+  const content = data.choices?.[0]?.message?.content
+
+  if (!content) {
+    console.error('[LLM] Empty content from Groq')
+    return null
+  }
+
+  return parseBulkIngredientsResponse(content)
+}
+
+async function parseBulkWithGemini(bulkText: string): Promise<Ingredient[] | null> {
+  if (!GEMINI_API_KEY) {
+    console.error('[LLM] GEMINI_API_KEY not set')
+    return null
+  }
+
+  console.log('[LLM] Calling Gemini for bulk ingredient parsing...')
+
+  const response = await fetch(`${GEMINI_API_URL}?key=${GEMINI_API_KEY}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Parse these ingredients into structured format. Extract name, quantity, and unit for each ingredient.
+
+Input:
+${bulkText}
+
+Return ONLY JSON array like:
+[
+  {"name": "milk", "quantity": 2, "unit": "L"},
+  {"name": "large onions, sliced", "quantity": 3, "unit": ""}
+]
+
+Handle various formats including fractions (1/2), ranges (2-3), and descriptions.`
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 2000,
+        responseMimeType: 'application/json',
+      },
+    }),
+  })
+
+  if (!response.ok) {
+    const errorText = await response.text()
+    console.error('[LLM] Gemini API error:', response.status, errorText)
+    return null
+  }
+
+  const data = await response.json()
+  const content = data.candidates?.[0]?.content?.parts?.[0]?.text
+  
+  if (!content) {
+    console.error('Empty response from Gemini')
+    return null
+  }
+
+  return parseBulkIngredientsResponse(content)
+}
+
+function parseBulkIngredientsResponse(content: string): Ingredient[] | null {
+  try {
+    let parsed: any
+    try {
+      parsed = JSON.parse(content)
+    } catch (e) {
+      // Try to extract JSON from markdown if present
+      const jsonMatch = content.match(/```json\n?([\s\S]*?)\n?```/)
+      if (jsonMatch) {
+        parsed = JSON.parse(jsonMatch[1])
+      } else {
+        // Try to find any JSON array in the response
+        const jsonArrayMatch = content.match(/\[[\s\S]*\]/)
+        if (jsonArrayMatch) {
+          parsed = JSON.parse(jsonArrayMatch[0])
+        } else {
+          throw e
+        }
+      }
+    }
+    
+    // Ensure it's an array
+    if (!Array.isArray(parsed)) {
+      console.error('[LLM] Response is not an array:', parsed)
+      return null
+    }
+    
+    // Validate and normalize each ingredient
+    const ingredients: Ingredient[] = parsed.map((ing: any) => ({
+      name: String(ing.name || ing.ingredient || '').trim(),
+      quantity: parseFloat(ing.quantity || ing.amount || ing.qty) || 0,
+      unit: String(ing.unit || ing.units || '').toLowerCase().trim(),
+    })).filter((ing: Ingredient) => ing.name.length > 0)
+    
+    return ingredients
+  } catch (error) {
+    console.error('[LLM] Error parsing bulk ingredients response:', error)
+    console.error('[LLM] Raw content:', content.substring(0, 500))
     return null
   }
 }
