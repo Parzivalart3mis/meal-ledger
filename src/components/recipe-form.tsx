@@ -115,6 +115,10 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
       ? initialData.instructions 
       : ['']
   )
+  const [bulkInstructions, setBulkInstructions] = useState('')
+  const [showBulkInput, setShowBulkInput] = useState(false)
+  const [bulkIngredientsText, setBulkIngredientsText] = useState('')
+  const [showBulkIngredientsInput, setShowBulkIngredientsInput] = useState(false)
   const [imageUrl, setImageUrl] = useState(initialData?.image_url || '')
   const [videoUrl, setVideoUrl] = useState(initialData?.video_url || '')
   const [imageFile, setImageFile] = useState<File | null>(null)
@@ -176,6 +180,52 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
     )
   }
 
+  const parseBulkIngredients = () => {
+    if (!bulkIngredientsText.trim()) return
+    
+    // Common units to recognize
+    const units = ['g', 'kg', 'mg', 'ml', 'l', 'cup', 'cups', 'tbsp', 'tsp', 'oz', 'lb', 'lbs', 'pint', 'quart', 'gal', 'piece', 'pieces', 'clove', 'cloves', 'slice', 'slices', 'pinch', 'dash', 'bunch', 'bunches', 'can', 'cans', 'packet', 'packets', 'bottle', 'bottles']
+    
+    const parsedIngredients: Ingredient[] = []
+    
+    const lines = bulkIngredientsText
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line.length > 0)
+    
+    for (const line of lines) {
+      // Try to match pattern: quantity unit name
+      // Examples: "2 L milk", "2 tbsp cream", "1 pinch salt"
+      const regex = new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*(${units.join('|')})\\s+(.+)$`, 'i')
+      const match = line.match(regex)
+      
+      if (match) {
+        const quantity = parseFloat(match[1])
+        const unit = match[2].toLowerCase()
+        const name = match[3].trim()
+        parsedIngredients.push({ name, quantity, unit })
+      } else {
+        // Try just number + name (no unit)
+        const simpleMatch = line.match(/^(\d+(?:\.\d+)?)\s+(.+)$/)
+        if (simpleMatch) {
+          const quantity = parseFloat(simpleMatch[1])
+          const name = simpleMatch[2].trim()
+          parsedIngredients.push({ name, quantity, unit: 'g' })
+        } else {
+          // Just name, default to 1 piece
+          parsedIngredients.push({ name: line, quantity: 1, unit: 'g' })
+        }
+      }
+    }
+    
+    if (parsedIngredients.length > 0) {
+      setIngredients(parsedIngredients)
+      setBulkIngredientsText('')
+      setShowBulkIngredientsInput(false)
+      toast.success(`Added ${parsedIngredients.length} ingredients`)
+    }
+  }
+
   const addInstruction = () => {
     setInstructions(prev => [...prev, ''])
   }
@@ -188,6 +238,23 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
     setInstructions(prev =>
       prev.map((step, i) => (i === index ? value : step))
     )
+  }
+
+  const parseBulkInstructions = () => {
+    if (!bulkInstructions.trim()) return
+    
+    // Split by newlines and filter out empty lines
+    const steps = bulkInstructions
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line.length > 0)
+    
+    if (steps.length > 0) {
+      setInstructions(steps)
+      setBulkInstructions('')
+      setShowBulkInput(false)
+      toast.success(`Added ${steps.length} instruction steps`)
+    }
   }
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -404,11 +471,63 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
           <div className="bg-white rounded-2xl p-6 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-lg text-[#2d2a26]">Ingredients</h2>
-              <Button type="button" variant="outline" size="sm" onClick={addIngredient}>
-                <Plus className="h-4 w-4 mr-2" />
-                Add
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button 
+                  type="button" 
+                  variant="ghost" 
+                  size="sm" 
+                  onClick={() => setShowBulkIngredientsInput(!showBulkIngredientsInput)}
+                  className="text-[#8b8680] hover:text-[#2d2a26]"
+                >
+                  {showBulkIngredientsInput ? 'Hide Bulk Paste' : 'Bulk Paste'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={addIngredient}>
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add
+                </Button>
+              </div>
             </div>
+
+            {/* Bulk Paste Textarea for Ingredients */}
+            {showBulkIngredientsInput && (
+              <div className="space-y-3 p-4 bg-[#f8f6f3] rounded-xl border border-[#d4cfc7]">
+                <Label className="text-sm text-[#2d2a26]">
+                  Paste all ingredients here (format: "quantity unit name")
+                </Label>
+                <Textarea
+                  value={bulkIngredientsText}
+                  onChange={(e) => setBulkIngredientsText(e.target.value)}
+                  placeholder="2 L milk&#10;2 tbsp cream&#10;2 tbsp lemon juice&#10;1 pinch salt"
+                  rows={6}
+                  className="rounded-xl resize-none"
+                />
+                <p className="text-xs text-[#8b8680]">
+                  Supports: g, kg, ml, l, cup, tbsp, tsp, oz, lb, piece, clove, pinch, etc.
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button 
+                    type="button" 
+                    variant="secondary" 
+                    size="sm"
+                    onClick={parseBulkIngredients}
+                    disabled={!bulkIngredientsText.trim()}
+                  >
+                    Parse Ingredients
+                  </Button>
+                  <Button 
+                    type="button" 
+                    variant="ghost" 
+                    size="sm"
+                    onClick={() => {
+                      setBulkIngredientsText('')
+                      setShowBulkIngredientsInput(false)
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
             
             <div className="space-y-3">
               {ingredients.map((ingredient, index) => (
@@ -487,11 +606,60 @@ export function RecipeForm({ initialData, onSubmit, isSubmitting = false }: Reci
           <div className="bg-white rounded-2xl p-6 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-lg text-[#2d2a26]">Instructions</h2>
-              <Button type="button" variant="outline" size="sm" onClick={addInstruction}>
-                <Plus className="h-4 w-4 mr-2" />
-                Add Step
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button 
+                  type="button" 
+                  variant="ghost" 
+                  size="sm" 
+                  onClick={() => setShowBulkInput(!showBulkInput)}
+                  className="text-[#8b8680] hover:text-[#2d2a26]"
+                >
+                  {showBulkInput ? 'Hide Bulk Paste' : 'Bulk Paste'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={addInstruction}>
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add Step
+                </Button>
+              </div>
             </div>
+
+            {/* Bulk Paste Textarea */}
+            {showBulkInput && (
+              <div className="space-y-3 p-4 bg-[#f8f6f3] rounded-xl border border-[#d4cfc7]">
+                <Label className="text-sm text-[#2d2a26]">
+                  Paste all instructions here (each step on a new line)
+                </Label>
+                <Textarea
+                  value={bulkInstructions}
+                  onChange={(e) => setBulkInstructions(e.target.value)}
+                  placeholder="Step 1: Pour milk...&#10;Step 2: Heat until...&#10;Step 3: Add lemon juice..."
+                  rows={6}
+                  className="rounded-xl resize-none"
+                />
+                <div className="flex items-center gap-2">
+                  <Button 
+                    type="button" 
+                    variant="secondary" 
+                    size="sm"
+                    onClick={parseBulkInstructions}
+                    disabled={!bulkInstructions.trim()}
+                  >
+                    Split into Steps
+                  </Button>
+                  <Button 
+                    type="button" 
+                    variant="ghost" 
+                    size="sm"
+                    onClick={() => {
+                      setBulkInstructions('')
+                      setShowBulkInput(false)
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
             
             <div className="space-y-3">
               {instructions.map((step, index) => (
